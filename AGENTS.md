@@ -32,10 +32,12 @@ here: it is dotfiles-mac's.
   branch, each new commit's short hash and subject, and that nothing has been
   pushed.
 - **`flake.lock` moves only in dedicated commits**, which `bin/check-lock.sh`
-  enforces at commit time and in CI. The weekly workflow opens the PRs, the
-  `lock-review` skill reviews them, and merging is always manual, by rebase.
-  Build and check invocations pass `--no-update-lock-file`; ad-hoc
-  `nix flake update` is refused.
+  enforces at commit time and in CI. The weekly workflow opens the PRs and
+  sets them to auto-merge by rebase, which happens once the required checks
+  pass (ADR 0004, dotfiles-mac ADR 0040); the `lock-review` skill is for a
+  lock PR that a check held. Every other PR is merged by the owner. Build and
+  check invocations pass `--no-update-lock-file`; ad-hoc `nix flake update`
+  is refused.
 - **No secrets in this repository**, ever.
 - **All repository artifacts are in English**: documents, code, comments,
   commit messages, PR bodies. Conversation with the owner may be in Japanese.

@@ -1,0 +1,35 @@
+# The next step of the lock chain: when a new flake.lock lands on main, start
+# dotfiles-mac's lock update, which moves its nix-packages input to it
+# (dotfiles-mac ADR 0040, decision 3; hypatia-tile/dotfiles-mac#367).
+#
+# Any push that changes flake.lock does, not only the weekly one: adding an
+# input locks it too, and dotfiles-mac should take that as well. This
+# repository's GITHUB_TOKEN cannot start a workflow in dotfiles-mac, so the
+# GitHub App's token does.
+
+name: Start dotfiles-mac's lock update
+
+on:
+  push:
+    branches: [main]
+    paths: [flake.lock]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint a token for dotfiles-mac
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.LOCK_APP_ID }}
+          private-key: ${{ secrets.LOCK_APP_PRIVATE_KEY }}
+          owner: hypatia-tile
+          repositories: dotfiles-mac
+
+      - name: Run dotfiles-mac's "Update flake.lock"
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh workflow run update-flake-lock.yml -R hypatia-tile/dotfiles-mac --ref main

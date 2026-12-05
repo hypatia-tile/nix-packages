@@ -11,6 +11,13 @@ permissions:
 # The jobs mirror dotfiles-mac's that apply here (ADR 0001). Every command
 # lives in a bin/check-*.sh script, which the Git hooks and preflight run too;
 # a job only supplies the machine and the devShell that pins the tools.
+#
+# The jobs named "Lock PR: …" are the review of the weekly lock PR, made into
+# checks so that it can merge itself (ADR 0004, dotfiles-mac ADR 0040). They
+# run only for the branch DeterminateSystems/update-flake-lock pushes,
+# `update_flake_lock_action`, and are skipped otherwise, which a required
+# check counts as passed. A job's `if` cannot read `env`, so the branch name
+# is written out in each.
 
 jobs:
   changes:
@@ -49,12 +56,129 @@ jobs:
           echo "build: $build"
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
+  lock-only:
+    name: 'Lock PR: flake.lock only'
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.head_ref == 'update_flake_lock_action'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: The diff is flake.lock and nothing else
+        # Anything else on the branch means the update misfired.
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          files=$(git diff --name-only --no-renames "$BASE...$HEAD")
+          printf '%s\n' "$files"
+          if [ "$files" != flake.lock ]; then
+            echo "::error::A lock PR must change flake.lock only."
+            exit 1
+          fi
+
+  emacs-cache:
+    name: 'Lock PR: Emacs in hypatia-emacs.cachix.org'
+    # Evaluation only, so Linux will do: nothing here builds, and neither
+    # expression needs import-from-derivation. It runs first because a miss
+    # would cost the flake job a twenty-minute Emacs build, and the host's
+    # switch the same; the flake job waits for it.
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.head_ref == 'update_flake_lock_action'
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+
+      - name: The check system's Emacs is already in the cache
+        # pkgs.myEmacs, as the overlay gives it to a host (flake.nix). The
+        # expression rebuilds the check system's pkgs rather than reading
+        # them, since the check exposes only the built system; the second
+        # step makes sure it named the Emacs that system actually uses.
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # the ${...} are Nix's, not the shell's
+          emacs=$(nix eval --raw --impure --no-update-lock-file --expr '
+            let
+              f = builtins.getFlake (toString ./.);
+              pkgs = import f.inputs.nixpkgs {
+                system = "aarch64-darwin";
+                overlays = [ f.overlays.default ];
+              };
+            in
+            "${pkgs.myEmacs.drvPath} ${pkgs.myEmacs.outPath}"')
+          drv=${emacs% *} out=${emacs#* }
+          system=$(nix eval --raw --no-update-lock-file .#checks.aarch64-darwin.darwin.drvPath)
+          if ! nix-store --query --requisites "$system" | grep -qxF "$drv"; then
+            echo "::error::$drv is not in the check system's closure; this check names the wrong Emacs."
+            exit 1
+          fi
+          echo "Emacs: $out"
+          if ! nix path-info --store https://hypatia-emacs.cachix.org "$out"; then
+            echo "::error::$out is not in hypatia-emacs.cachix.org: emacs-flake has not built the Emacs this nixpkgs asks for yet."
+            exit 1
+          fi
+
+  vulns:
+    name: 'Lock PR: vulns reports nothing blocking'
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.head_ref == 'update_flake_lock_action'
+    steps:
+      # Side by side, as on the owner's machine: vulns lists the repository's
+      # untracked files, so dotfiles-mac must not be checked out inside it.
+      - uses: actions/checkout@v5
+        with:
+          path: nix-packages
+
+      - name: Fetch vulns from dotfiles-mac
+        uses: actions/checkout@v5
+        with:
+          repository: hypatia-tile/dotfiles-mac
+          ref: main
+          path: dotfiles-mac
+          sparse-checkout: config/bin/vulns
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+
+      - name: vulns repo
+        # Exit 1 is a blocking finding, 2 a failed check; both fail the job.
+        # Deferrals in .vulns-defer apply as usual. It needs bash 5,
+        # osv-scanner, jq, curl, git and nix; the first three come from the
+        # nixpkgs this PR locks.
+        working-directory: nix-packages
+        run: |
+          nix shell --inputs-from . nixpkgs#bash nixpkgs#osv-scanner nixpkgs#jq \
+            -c bash ../dotfiles-mac/config/bin/vulns repo . --fresh
+
   flake:
     name: Flake check & package build
     runs-on: macos-15
-    needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.build == 'true'
+    needs: [changes, emacs-cache]
+    # emacs-cache is skipped outside lock PRs, so the default success() would
+    # skip this job with it.
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      (github.event_name == 'push' || needs.changes.outputs.build == 'true')
+    outputs:
+      closure-diff: ${{ steps.closure.outputs.diff }}
+      closure-produced: ${{ steps.closure.outputs.produced }}
     steps:
+      - name: Stop if the lock PR's Emacs is not cached
+        # Failing rather than skipping: a skipped required check counts as
+        # passed.
+        if: needs.emacs-cache.result != 'success' && needs.emacs-cache.result != 'skipped'
+        env:
+          RESULT: ${{ needs.emacs-cache.result }}
+        run: |
+          echo "::error::The Emacs check ended '$RESULT'; not building Emacs from source here."
+          exit 1
+
       - uses: actions/checkout@v5
 
       - name: Install Nix
@@ -79,6 +203,58 @@ jobs:
 
       - name: Flake check, which builds the check system (never switch)
         run: bin/check-flake.sh
+
+      - name: Closure diff of the lock PR against its base
+        # The base is built from main's lock. The store cache above was
+        # restored by prefix from the newest entry, which on a lock PR's first
+        # run is main's, so the base is mostly in the store already. Judged
+        # by the closure job, so that a failure here does not fail this one.
+        id: closure
+        if: github.event_name == 'pull_request' && github.head_ref == 'update_flake_lock_action'
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE"
+          mkdir "$RUNNER_TEMP/base"
+          git archive "$BASE" | tar -x -C "$RUNNER_TEMP/base"
+          attr=checks.aarch64-darwin.darwin
+          head=$(nix build --no-update-lock-file --no-link --print-out-paths ".#$attr")
+          base=$(nix build --no-update-lock-file --no-link --print-out-paths "path:$RUNNER_TEMP/base#$attr")
+          nix store diff-closures "$base" "$head" >"$RUNNER_TEMP/closure.diff"
+          delim=EOF_$(openssl rand -hex 16)
+          {
+            echo "diff<<$delim"
+            cat "$RUNNER_TEMP/closure.diff"
+            echo "$delim"
+            echo produced=true
+          } >>"$GITHUB_OUTPUT"
+
+  closure:
+    name: 'Lock PR: closure diff'
+    # The flake job builds both systems, on the one macOS runner it already
+    # has; this judges the diff it hands over.
+    runs-on: ubuntu-latest
+    needs: flake
+    if: >-
+      !cancelled() &&
+      github.event_name == 'pull_request' && github.head_ref == 'update_flake_lock_action'
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Nothing added or removed that no input move explains
+        env:
+          PRODUCED: ${{ needs.flake.outputs.closure-produced }}
+          DIFF: ${{ needs.flake.outputs.closure-diff }}
+        # pipefail carries the script's exit status past tee.
+        run: |
+          set -euo pipefail
+          if [ "$PRODUCED" != true ]; then
+            echo "::error::The flake job produced no closure diff; see its 'Closure diff' step."
+            exit 1
+          fi
+          printf '%s\n' "$DIFF" | bin/check-closure-diff.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
   nix-lint:
     name: Nix format & lint
@@ -152,3 +328,6 @@ jobs:
       - name: Agent guard decides as expected
         # jq and python3 come from the devShell.
         run: nix develop --no-update-lock-file -c bin/check-agent-guard.sh
+
+      - name: Closure-diff check decides as expected
+        run: bin/check-closure-diff-cases.sh

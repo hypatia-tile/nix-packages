@@ -1,6 +1,13 @@
-# Weekly flake.lock update PRs (ADR 0001). Merging is always manual, by
-# rebase, after the lock-review skill; a host takes the new lock only when its
-# own repository moves its nix-packages input.
+# Weekly flake.lock update PRs (ADR 0001), which merge themselves (ADR 0004,
+# dotfiles-mac ADR 0040): the PR is opened with a token of the GitHub App, so
+# that it starts CI, and set to auto-merge by rebase, so that the lock commit
+# survives as its own commit once every required check passes. A check that
+# fails holds it for the owner. A host takes the new lock only when its own
+# repository moves its nix-packages input.
+#
+# The schedule stays until emacs-flake's merge dispatches this workflow
+# (dotfiles-mac ADR 0040, decision 3; stage 5 of
+# hypatia-tile/dotfiles-mac#367).
 
 name: Update flake.lock
 
@@ -9,14 +16,25 @@ on:
   schedule:
     - cron: '0 21 * * 5' # Saturdays 06:00 JST
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   update-lock:
     runs-on: ubuntu-latest
+    # The App's token pushes the branch, opens the PR and enables auto-merge;
+    # GITHUB_TOKEN only reads the checkout.
+    permissions:
+      contents: read
     steps:
+      - name: Mint a token for this repository
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.LOCK_APP_ID }}
+          private-key: ${{ secrets.LOCK_APP_PRIVATE_KEY }}
+          owner: hypatia-tile
+          repositories: nix-packages
+
       - uses: actions/checkout@v5
 
       - name: Install Nix
@@ -24,8 +42,24 @@ jobs:
 
       - name: Update flake.lock and open PR
         # The subject is pinned: commitlint.config.mjs exempts exactly it.
+        # The branch is the action's default, update_flake_lock_action, which
+        # ci.yml's lock checks and ci-retry.yml name.
+        id: update
         uses: DeterminateSystems/update-flake-lock@v29
         with:
+          token: ${{ steps.app.outputs.token }}
           pr-title: 'chore(deps): update flake.lock'
           pr-labels: dependencies
           commit-msg: 'chore(deps): update flake.lock'
+
+      - name: Set the PR to auto-merge by rebase
+        # Each week reuses the branch and so the PR; enabling it again is
+        # harmless. Not when the action closed the PR for want of a change.
+        if: >-
+          steps.update.outputs.pull-request-number != '' &&
+          (steps.update.outputs.pull-request-operation == 'created' ||
+           steps.update.outputs.pull-request-operation == 'updated')
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.update.outputs.pull-request-number }}
+        run: gh pr merge "$PR" --auto --rebase -R "$GITHUB_REPOSITORY"

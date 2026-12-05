@@ -1,13 +1,15 @@
 ---
 name: lock-review
-description: Review a weekly update-flake-lock pull request in nix-packages and drive it to a merge decision — confirm the diff is lock-only, run the gates, judge the closure diff of the check system (where version changes are the expected outcome rather than a red flag), name the notable bumps and any vulnerability they fix or bring, and hand the rebase merge to the owner. Use when a chore(deps) flake.lock PR is open.
+description: Review a weekly update-flake-lock pull request in nix-packages that a check held, and drive it to a merge decision — confirm the diff is lock-only, run the gates, judge the closure diff of the check system (where version changes are the expected outcome rather than a red flag), name the notable bumps and any vulnerability they fix or bring, and hand the rebase merge to the owner. Use when a chore(deps) flake.lock PR is open.
 ---
 
 # lock-review
 
 The `update-flake-lock` workflow opens a `chore(deps): update flake.lock` PR
-every Saturday at 06:00 JST. Merging is always manual (ADR 0001); this is the
-procedure for deciding. It is dotfiles-mac's `lock-review`, adapted: here a
+every Saturday at 06:00 JST and sets it to auto-merge by rebase, which
+happens once the required checks pass (ADR 0004, dotfiles-mac ADR 0040). This
+is the procedure for a PR that a check held, when the owner asks for a
+decision. It is dotfiles-mac's `lock-review`, adapted: here a
 merged lock changes no machine until a host's repository moves its
 `nix-packages` input, and that repository reviews the move with its own
 `lock-review`.
@@ -25,8 +27,8 @@ merged lock changes no machine until a host's repository moves its
 
 3. **Run the gates.** `bin/preflight.sh`. A gate that fails is usually the
    new toolchain at work, since the linters come from the devShell the lock
-   pins, and it is still a finding. The workflow's PRs get no CI, so this run
-   is the evidence the PR has.
+   pins, and it is still a finding. Read the PR's CI too: the `Lock PR: …`
+   checks say which part of this review held it.
 
 4. **Diff the check system's closure.** Build it on `main` and on the branch,
    and compare:
