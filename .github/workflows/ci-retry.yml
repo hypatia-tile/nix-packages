@@ -1,0 +1,85 @@
+# Re-run CI jobs that GitHub never gave a runner, and tell the owner when the
+# weekly lock PR's CI still fails after that (ADR 0004, dotfiles-mac
+# ADR 0040, hypatia-tile/dotfiles-mac#367). The logic is in dotfiles-mac's two
+# reusable workflows; this decides when to call them.
+
+name: Retry capacity failures
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    # A run's first attempt only: the reusable job waits for its own re-runs,
+    # so a later attempt is never a new case.
+    if: >-
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled' ||
+       github.event.workflow_run.conclusion == 'timed_out')
+    permissions:
+      actions: write
+      checks: read
+    uses: hypatia-tile/dotfiles-mac/.github/workflows/retry-capacity.yml@main
+    with:
+      run-id: ${{ github.event.workflow_run.id }}
+
+  final:
+    name: Read the lock PR's final CI conclusion
+    needs: retry
+    # For a run that did not pass: also when retry was skipped, for a later
+    # attempt the owner started, and when retry itself failed, since the PR
+    # is then held all the same. Not for a re-run that retry started, which
+    # it waits for itself, and not for a fork's branch of that name.
+    if: >-
+      always() &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_branch == 'update_flake_lock_action' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.run_attempt == 1 ||
+       github.event.workflow_run.triggering_actor.login != 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      held: ${{ steps.read.outputs.held }}
+    steps:
+      - name: Re-read the run, after any re-runs
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          conclusion=$(gh api "repos/$REPO/actions/runs/$RUN_ID" -q .conclusion)
+          echo "Final conclusion: $conclusion"
+          if [ "$conclusion" = success ]; then
+            echo held=false >>"$GITHUB_OUTPUT"
+          else
+            echo held=true >>"$GITHUB_OUTPUT"
+          fi
+
+  notify:
+    needs: [retry, final]
+    if: always() && needs.final.outputs.held == 'true'
+    # The reusable job asks for issues: write; with the App's token it does
+    # not use this repository's.
+    permissions:
+      issues: write
+    uses: hypatia-tile/dotfiles-mac/.github/workflows/notify-lock-chain.yml@main
+    with:
+      app-id: ${{ vars.LOCK_APP_ID }}
+      message: >-
+        nix-packages' lock PR is held: its [CI run](${{ github.event.workflow_run.html_url }})
+        did not pass.${{ needs.retry.outputs.exhausted == 'true' && format(' Jobs were still
+        never given a runner after the last automatic re-run; re-run them with
+        `gh run rerun {0} --failed -R hypatia-tile/nix-packages`.', github.event.workflow_run.id)
+        || ' Look at the failed checks; a lock PR that a check holds needs the owner.' }}
+    secrets:
+      app-private-key: ${{ secrets.LOCK_APP_PRIVATE_KEY }}
