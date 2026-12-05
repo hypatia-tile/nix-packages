@@ -152,3 +152,6 @@ jobs:
       - name: Agent guard decides as expected
         # jq and python3 come from the devShell.
         run: nix develop --no-update-lock-file -c bin/check-agent-guard.sh
+
+      - name: Closure-diff check decides as expected
+        run: bin/check-closure-diff-cases.sh
