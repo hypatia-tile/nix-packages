@@ -6,8 +6,8 @@ description: Review a weekly update-flake-lock pull request in nix-packages that
 # lock-review
 
 The `update-flake-lock` workflow opens a `chore(deps): update flake.lock` PR
-every Saturday at 06:00 JST and sets it to auto-merge by rebase, which
-happens once the required checks pass (ADR 0004, dotfiles-mac ADR 0040). This
+when hypatia-tile/emacs-flake starts it, and sets it to auto-merge by
+rebase, which happens once the required checks pass (ADR 0004, dotfiles-mac ADR 0040). This
 is the procedure for a PR that a check held, when the owner asks for a
 decision. It is dotfiles-mac's `lock-review`, adapted: here a
 merged lock changes no machine until a host's repository moves its
@@ -63,4 +63,4 @@ merged lock changes no machine until a host's repository moves its
 - Never run `nix flake update`. Updates come from the workflow or the owner;
   build and check invocations pass `--no-update-lock-file`.
 - A genuine breakage is a reason to **hold** the PR, not to rerun it until it
-  passes. Holding a week costs nothing: the next scheduled run supersedes it.
+  passes. Holding a week costs nothing: the next run supersedes it.
