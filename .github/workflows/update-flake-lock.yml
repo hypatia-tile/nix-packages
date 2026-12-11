@@ -5,16 +5,16 @@
 # fails holds it for the owner. A host takes the new lock only when its own
 # repository moves its nix-packages input.
 #
-# The schedule stays until emacs-flake's merge dispatches this workflow
-# (dotfiles-mac ADR 0040, decision 3; stage 5 of
-# hypatia-tile/dotfiles-mac#367).
+# hypatia-tile/emacs-flake starts this workflow: its
+# start-nix-packages-update.yml when a new flake.lock lands on its main, and
+# its update.yml itself in a week with nothing new (dotfiles-mac ADR 0040,
+# decision 3). workflow_dispatch is also the manual start; there is no
+# schedule of its own.
 
 name: Update flake.lock
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 21 * * 5' # Saturdays 06:00 JST
 
 permissions: {}
 
