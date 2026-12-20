@@ -1,4 +1,4 @@
 # Runtime deferrals, read by vulns: name@version<TAB>until<TAB>reason.
 # They cover this repository's devShell, and the runtimes installed on hosts
 # that import it, which dotfiles-mac's vulns host reads.
-nodejs@24.22.3	2026-12-19	24.24.0 is released upstream but not in nixpkgs-unstable yet; waiting for the channel (#39)
+nodejs@24.22.3	2026-12-27	24.24.0 is released upstream but not in nixpkgs-unstable yet; waiting for the channel (#39)
