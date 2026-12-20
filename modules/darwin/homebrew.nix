@@ -61,6 +61,11 @@
       # modules/home/shared.nix here. The cask updates itself (auto_updates),
       # so Homebrew leaves its version alone rather than tracking it.
       "cursor"
+      # LM Studio, a GUI app to download and run local LLMs, on trial. Chosen
+      # as a GUI over a CLI runner for a first try at local models. The cask
+      # updates itself (auto_updates), so Homebrew leaves its version alone
+      # rather than tracking it.
+      "lm-studio"
     ];
 
     masApps = { };
