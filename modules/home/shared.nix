@@ -45,6 +45,10 @@
     # nb writes ~/.nbrc itself (`nb set`), so neither is linked from
     # dotfiles-mac.
     nb
+    # PDF viewer in the terminal, on trial. It draws pages through the
+    # terminal's image protocol, which Kitty supports; it needs no
+    # configuration file, so nothing of it is linked from dotfiles-mac.
+    tdf
     # The `dict` client (and dictd, which the launchd agent in dotfiles-mac's
     # base.nix runs from the same package). `def` in
     # config/zsh/modules/dict.zsh there wraps it.
